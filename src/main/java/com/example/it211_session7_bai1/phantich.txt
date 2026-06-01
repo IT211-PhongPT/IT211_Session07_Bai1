@@ -1,0 +1,87 @@
+# PHÂN TÍCH: Vi phạm nguyên tắc thiết kế trong code đo hiệu năng thủ công
+
+## 1. HIỆN TRẠNG VẤN ĐỀ
+
+Đoạn code gốc trong `TransactionService` chèn trực tiếp logic đo thời gian vào nghiệp vụ:
+
+```java
+public boolean processPayment(String accountNumber, double amount) {
+    long startTime = System.currentTimeMillis(); // ← Logic đo lường
+    System.out.println("SERVICE: Đang xử lý thanh toán...");
+    try { Thread.sleep(150); } catch (InterruptedException e) {}
+    long endTime = System.currentTimeMillis();   // ← Logic đo lường
+    System.out.println("LOG: processPayment chạy trong " + (endTime - startTime) + "ms");
+    return true;
+}
+```
+
+---
+
+## 2. CÁC NGUYÊN TẮC THIẾT KẾ BỊ VI PHẠM
+
+### ❌ Vi phạm #1: Single Responsibility Principle (SRP) — Nguyên tắc Đơn trách nhiệm
+> *"Một class/method chỉ nên có một lý do để thay đổi."*
+
+- **Vấn đề:** `processPayment()` hiện đang gánh **hai trách nhiệm** hoàn toàn khác nhau:
+  - (1) Xử lý nghiệp vụ thanh toán (core business logic)
+  - (2) Đo lường và ghi log thời gian thực thi (cross-cutting concern)
+- **Hệ quả:** Nếu muốn thay đổi cách đo thời gian (sang nanoseconds, sang logging framework, sang metrics server...), ta **buộc phải sửa class nghiệp vụ** — điều này vi phạm trực tiếp SRP.
+
+---
+
+### ❌ Vi phạm #2: Don't Repeat Yourself (DRY) — Nguyên tắc Không lặp lại
+> *"Mỗi mảnh kiến thức phải có một biểu diễn duy nhất, rõ ràng, có thẩm quyền trong hệ thống."*
+
+- **Vấn đề:** Cấu trúc đo thời gian:
+  ```java
+  long start = System.currentTimeMillis();
+  // ... logic ...
+  long end = System.currentTimeMillis();
+  System.out.println("LOG: methodName chạy trong " + (end - start) + "ms");
+  ```
+  phải **copy-paste vào MỌI phương thức** cần đo. Trong hệ thống ngân hàng với hàng chục service, điều này tạo ra hàng trăm đoạn code trùng lặp.
+- **Hệ quả:** Sửa một nơi không đủ — phải tìm và sửa **khắp nơi**, rất dễ bỏ sót.
+
+---
+
+### ❌ Vi phạm #3: Separation of Concerns (SoC) — Nguyên tắc Phân tách mối quan tâm
+> *"Các phần khác nhau của chương trình nên xử lý các mối quan tâm khác nhau một cách độc lập."*
+
+- **Vấn đề:** Đây chính là hiện tượng **Code Tangling** (rối mã) và **Code Scattering** (mã phân tán):
+  - **Tangling:** Logic nghiệp vụ và logic đo lường bị "rối" vào nhau trong cùng một phương thức.
+  - **Scattering:** Logic đo lường bị "rải rác" khắp tất cả các service thay vì tập trung một chỗ.
+- **Hệ quả:** Code khó đọc, khó hiểu, khó test riêng lẻ từng phần.
+
+---
+
+### ❌ Vi phạm #4: Open/Closed Principle (OCP) — Nguyên tắc Đóng mở
+> *"Software entities nên mở để mở rộng, nhưng đóng để sửa đổi."*
+
+- **Vấn đề:** Khi cần thêm một service mới cần đo hiệu năng, ta **phải sửa đổi** (modify) class mới đó bằng cách thêm lại boilerplate code — thay vì chỉ **mở rộng** (extend) hệ thống monitoring.
+
+---
+
+## 3. GIẢI PHÁP: Aspect-Oriented Programming (AOP)
+
+| Tiêu chí | Cách thủ công | AOP với @Around |
+|---|---|---|
+| Số nơi cần sửa khi thay đổi logic đo | N phương thức | **1 chỗ duy nhất** |
+| TransactionService có "biết" về đo lường? | Có (vi phạm SRP) | **Không** (trong sáng) |
+| Thêm service mới có cần thêm boilerplate? | Có | **Không** (tự động áp dụng) |
+| Testability | Khó tách riêng | **Test độc lập** |
+
+### Cơ chế hoạt động của AOP:
+
+```
+[Lời gọi phương thức]
+        ↓
+[PerformanceLoggingAspect] ← Interceptor trong suốt
+   - Ghi startTime
+   - Gọi phương thức gốc (proceed)
+   - Tính thời gian
+   - In log
+        ↓
+[Kết quả trả về bình thường]
+```
+
+> **Kết luận:** AOP là công cụ sinh ra để xử lý đúng loại vấn đề này — **cross-cutting concerns** (mối quan tâm cắt ngang) như logging, security, transaction, monitoring. Bằng cách tách logic đo lường ra khỏi nghiệp vụ, code trở nên **sạch, gọn, bảo trì dễ dàng** và tuân thủ đúng các nguyên tắc thiết kế.
